@@ -208,9 +208,9 @@ function renderAtlas() {
             const char = isP ? g.id : center, persona = isP ? center : g.id;
             const k = pairKey(char, persona);
             return `<div class="webweb-row ${i.deleted || i.missing ? 'webweb-del' : ''} ${state.openCard === k ? 'open' : ''}" data-id="${esc(g.id)}" data-char="${esc(char)}" data-persona="${esc(persona)}" title="${esc(i.sub || i.name)}">
-                ${face(i)}<div class="webweb-nm">${esc(i.name)}${g.branches ? ` <span class="webweb-br" title="브랜치 ${g.branches}개">⑂${g.branches}</span>` : ''}</div>
+                ${face(i)}<div class="webweb-nm">${esc(i.name)}${g.branches ? ` <span class="webweb-br" title="브랜치 ${g.branches}개"><i class="fa-solid fa-code-branch"></i>${g.branches}</span>` : ''}</div>
                 <div class="webweb-tr"><div class="webweb-fl" style="width:${Math.max(3, g.chats / max * 100)}%"></div></div>
-                <div class="webweb-n">${g.chats}개 <small>· ${g.msgs.toLocaleString()}</small></div>
+                <div class="webweb-n">${g.chats}개 <span class="webweb-dim">· ${g.msgs.toLocaleString()}</span></div>
                 <div class="webweb-dt">${fmtDate(g.last)}</div></div>
                 ${state.openCard === k ? `<div class="webweb-card" data-key="${esc(k)}"><div class="webweb-empty">관계 카드를 불러오는 중이에요…</div></div>` : ''}`;
         }).join('')}
@@ -311,13 +311,13 @@ function renderAwards() {
     // 그리기
     const one = (kind, id, i, val, sub = '') => {
         const inf = kind === 'persona' ? personaInfo(id) : charInfo(id);
-        return `<div class="webweb-award-item" data-goto-tab="${kind}" data-goto-id="${esc(id)}">${medal[i] || ''}${face(inf, 'sm')}<span class="nm">${esc(inf.name)}${sub ? `<small>${sub}</small>` : ''}</span><span class="val">${val}</span></div>`;
+        return `<div class="webweb-award-item" data-goto-tab="${kind}" data-goto-id="${esc(id)}">${medal[i] || ''}${face(inf, 'sm')}<span class="nm">${esc(inf.name)}${sub ? `<span class="webweb-dim">${sub}</span>` : ''}</span><span class="val">${val}</span></div>`;
     };
     const duo = (char, persona, i, val, sub = '') => {
         const pi = personaInfo(persona), ci = charInfo(char);
-        return `<div class="webweb-award-item" data-goto-tab="persona" data-goto-id="${esc(persona)}" data-card="${esc(pairKey(char, persona))}">${medal[i] || ''}<span class="duo">${face(pi, 'sm')}${face(ci, 'sm')}</span><span class="nm">${esc(pi.name)} × ${esc(ci.name)}${sub ? `<small>${sub}</small>` : ''}</span><span class="val">${val}</span></div>`;
+        return `<div class="webweb-award-item" data-goto-tab="persona" data-goto-id="${esc(persona)}" data-card="${esc(pairKey(char, persona))}">${medal[i] || ''}<span class="duo">${face(pi, 'sm')}${face(ci, 'sm')}</span><span class="nm">${esc(pi.name)} × ${esc(ci.name)}${sub ? `<span class="webweb-dim">${sub}</span>` : ''}</span><span class="val">${val}</span></div>`;
     };
-    const box = (cls, icon, title, desc, items) => `<div class="webweb-award ${cls}"><div class="webweb-award-h"><span class="ic">${icon}</span><div><b>${title}</b><small>${desc}</small></div></div>${items.join('') || '<div class="webweb-award-none">해당하는 짝이 없어요</div>'}</div>`;
+    const box = (cls, icon, title, desc, items) => `<div class="webweb-award ${cls}"><div class="webweb-award-h"><span class="ic">${icon}</span><div><b>${title}</b><span class="webweb-dim">${desc}</span></div></div>${items.join('') || '<div class="webweb-award-none">해당하는 짝이 없어요</div>'}</div>`;
     const n = (v) => Number(v).toLocaleString();
 
     return `<div class="webweb-awards">
@@ -371,7 +371,7 @@ function renderChronicle() {
         const pi = personaInfo(persona), ci = charInfo(char);
         return `<div class="webweb-chron-row" data-goto-tab="persona" data-goto-id="${esc(persona)}" data-card="${esc(k)}">
             <div class="mo">${m}</div>
-            <div class="who"><span class="duo">${face(pi, 'sm')}${face(ci, 'sm')}</span><span class="nm">${esc(pi.name)} × ${esc(ci.name)} <small>${n}개</small></span></div>
+            <div class="who"><span class="duo">${face(pi, 'sm')}${face(ci, 'sm')}</span><span class="nm">${esc(pi.name)} × ${esc(ci.name)} <span class="webweb-dim">${n}개</span></span></div>
             <div class="webweb-tr"><div class="webweb-fl" style="width:${Math.max(3, e.chats / max * 100)}%"></div></div>
             <div class="webweb-n">${e.chats}개</div></div>`;
     }).join('')}</div>
