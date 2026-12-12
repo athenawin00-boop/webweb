@@ -22,38 +22,49 @@
 
 ## 설치
 
-이 확장은 **클라이언트 확장 + 서버 플러그인** 두 부분으로 되어 있어요. 채팅 파일이 많아도 빠르게 읽으려고 서버에서 집계해요.
+SillyTavern → 확장 → 확장 설치에 이 저장소 주소를 넣으면 끝이에요.
+요술봉 메뉴에 **관계 도감**이 생겨요.
 
-1. **확장**: SillyTavern → 확장 → 확장 설치에 이 저장소 주소를 넣어 주세요.
-   (`public/scripts/extensions/third-party/webweb` 에 설치돼요.)
-2. **서버 플러그인**: 같은 저장소를 `SillyTavern/plugins/webweb` 에도 두어 주세요.
+```
+https://github.com/athenawin00-boop/webweb
+```
+
+처음 열 때는 채팅 파일을 한 번 다 읽어요. 진행률 막대에 몇 개 중 몇 개를 읽었는지, 얼마나 남았는지 나와요.
+다 읽은 결과는 브라우저에 저장해 두고, 다음부터는 바뀐 채팅만 읽어서 금방 열려요(SillyTavern 을 다시 시작해도 남아요).
+
+- 지금 있는 캐릭터의 채팅만 세요. 카드를 지운 캐릭터의 채팅은 빠져요.
+- 브라우저(기기)마다 따로 저장해요. 폰에서 처음 열면 폰에서도 한 번 다 읽어요.
+
+### 서버 플러그인 (선택)
+
+안 깔아도 돼요. 채팅이 아주 많아서 처음 열 때가 너무 느리거나, 카드를 지운 캐릭터의 채팅까지 세고 싶을 때만 쓰세요.
+깔려 있으면 관계 도감이 알아서 플러그인을 쓰고, 없으면 위 방식으로 돌아가요.
+
+1. SillyTavern 폴더 바깥에서:
    ```bash
    cd SillyTavern/plugins
    git clone https://github.com/athenawin00-boop/webweb.git
-   # 또는 이미 설치된 확장 폴더로 링크
-   # ln -s ../public/scripts/extensions/third-party/webweb webweb
    ```
-3. `config.yaml` 에서 `enableServerPlugins: true` 로 바꾸고 SillyTavern 을 다시 시작해 주세요.
+   (SillyTavern 폴더 안에 있다면 `cd plugins` 만 치면 돼요. 끝나면 `SillyTavern/plugins/webweb/package.json` 이 있어야 해요.)
+2. SillyTavern 폴더 바로 안의 `config.yaml` 에서 `enableServerPlugins: true` 로 바꿔요(`default` 폴더 안 파일 말고요).
+3. 터미널 창을 완전히 껐다가 SillyTavern 을 다시 켜요. 터미널에 `[webweb] plugin loaded` 가 보이면 성공이에요.
 
-요술봉 메뉴에 **관계 도감**이 생겨요.
+**보안**: `enableServerPlugins` 를 켜면 `plugins` 폴더 안의 코드가 서버에서 실행돼요. 이 플러그인은 채팅 폴더를 읽기만 하고(쓰기·삭제·외부 전송 없음), 읽기 전용 주소 두 개만 열어요.
+SillyTavern 은 켤 때마다 플러그인을 깃허브 최신 코드로 자동 업데이트해요. 직접 확인하고 업데이트하고 싶으면 `config.yaml` 의 `enableServerPluginsAutoUpdate` 를 `false` 로 두세요.
 
 ## 어디서 돌려도 되나요?
 
-맥·윈도우·리눅스, Termux(안드로이드), 오라클·AWS 같은 클라우드 서버 모두 괜찮아요.
-서버 플러그인은 Node 기본 기능(파일 읽기)만 쓰고, 따로 설치할 패키지가 없어요.
+맥·윈도우·리눅스, Termux(안드로이드), 오라클·AWS 같은 클라우드 서버 모두 괜찮아요. 서버 플러그인을 막아 둔 호스팅 서비스에서도 확장만으로 돌아가요.
 
 - **시간대**: 새벽·하루 경계는 **브라우저 시간대**로 계산해요. 서버 시계가 UTC여도 한국에서 보면 한국 시간으로 나와요.
-- **필요한 것**: `plugins` 폴더에 파일을 넣을 수 있는 셸 접근과 `enableServerPlugins: true`.
-  서버 플러그인을 막아 둔 호스팅 서비스에서는 쓸 수 없어요. 그 경우 창에 안내 문구가 떠요.
-- **처음 열 때**: 채팅 파일을 한 번 다 읽어요. 채팅이 많으면 휴대폰(Termux)에서는 몇십 초 걸릴 수 있어요. 그다음부터는 바뀐 파일만 읽어서 금방 열려요.
-- **메모리**: 메시지 판별용 정보를 메모리에 들고 있어요. 메시지 수만 개 기준으로 수십 MB 정도예요. SillyTavern 을 다시 시작하면 처음부터 다시 읽어요.
+- **처음 열 때**: 채팅이 많으면 휴대폰에서는 몇십 초~몇 분 걸릴 수 있어요. 그다음부터는 바뀐 채팅만 읽어요.
 
 ## 테마
 
 글자·칸 색은 쓰는 테마의 글자색을 따라가요. 설치본에 들어 있던 테마 31개(밝은·어두운·터미널풍 포함)에서
 글자와 배경의 대비가 3:1 이상인 걸 확인했어요. 막대는 테마와 상관없이 다홍→분홍이에요.
 
-## 서버 API
+## 서버 API (플러그인을 깔았을 때)
 
 `GET /api/plugins/webweb/pairs` (`?refresh=1` 이면 캐시를 무시하고 다시 읽어요, `?tz=` 는 브라우저 `getTimezoneOffset()` 분)
 

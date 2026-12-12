@@ -1,7 +1,7 @@
 /**
  * 관계 도감 (webweb) — 채팅 기록으로 본 페르소나 ↔ 캐릭터 관계.
  *
- * 데이터: 동봉 서버 플러그인
+ * 데이터: 동봉 서버 플러그인(선택). 없으면 local-scan.js 가 SillyTavern 기본 API로 브라우저에서 집계한다.
  *   GET /api/plugins/webweb/pairs → 채팅 파일 단위 레코드 {char, file, persona, msgs, first, last}
  *   GET /api/plugins/webweb/pair?char=&persona= → 관계 카드(첫 대사·제일 긴 채팅)
  *   char = chats 폴더명(= 캐릭터 아바타에서 .png 뺀 것), persona = 페르소나 아바타 파일명.
@@ -18,6 +18,7 @@ import { extension_settings } from '../../../extensions.js';
 import { power_user } from '../../../power-user.js';
 import { user_avatar } from '../../../personas.js';
 import { callGenericPopup, POPUP_TYPE } from '../../../popup.js';
+import { scanLocal, cardLocal } from './local-scan.js';
 
 const MODULE = 'webweb';
 const LOG = '[webweb]';
@@ -49,25 +50,113 @@ const pairKey = (char, persona) => JSON.stringify([char, persona]);
 const splitKey = (k) => JSON.parse(k);
 
 /** 화면 상태(팝업 하나 동안 유지) */
-const state = { rows: null, center: { persona: null, char: null }, openCard: null, cards: new Map(), $root: null };
+const state = { mode: null, rows: null, center: { persona: null, char: null }, openCard: null, cards: new Map(), $root: null };
+
+/**
+ * 데이터 경로: 서버 플러그인이 있으면 그걸 쓰고(빠름), 없으면(404) 브라우저에서 직접 집계한다(local-scan.js).
+ * 한 번 404를 보면 이 세션 동안은 바로 브라우저 경로로 간다.
+ */
+// ── 읽는 중 화면(진행률 막대) ──
+const LOAD_LINES = [
+    '누가 누구랑 제일 많이 놀았는지 세는 중…',
+    '새벽 두 시의 대화를 뒤적이는 중…',
+    '첫 만남의 첫 대사를 찾는 중…',
+    '브랜치로 갈라진 평행세계를 정리하는 중…',
+    '오래 연락 없던 사이를 확인하는 중…',
+    '관계도에 실을 하나씩 잇는 중…',
+];
+const load = { el: null, timer: null, line: 0, phase: '', done: 0, total: 0, t0: 0, readT0: 0 };
+
+/** 읽는 중 화면을 $parent 맨 앞에 붙인다. local=true면 첫 실행 안내를 같이 보여 준다. */
+function showLoader($parent) {
+    hideLoader();
+    const el = document.createElement('div');
+    el.className = 'webweb-load';
+    el.innerHTML = `
+        <div class="webweb-load-ttl">채팅 기록을 읽는 중이에요</div>
+        <div class="webweb-load-track ind"><div class="webweb-load-fill"></div></div>
+        <div class="webweb-load-row"><span class="webweb-load-step">준비 중…</span><span class="webweb-load-eta"></span></div>
+        <div class="webweb-load-line"></div>
+        <div class="webweb-load-note"></div>`;
+    $parent.prepend(el);
+    Object.assign(load, { el, line: Math.floor(Math.random() * LOAD_LINES.length), phase: '', done: 0, total: 0, t0: Date.now(), readT0: 0 });
+    const tick = () => {
+        if (!load.el) return;
+        const $l = load.el.querySelector('.webweb-load-line');
+        $l.classList.remove('in'); void $l.offsetWidth;
+        $l.textContent = LOAD_LINES[load.line++ % LOAD_LINES.length];
+        $l.classList.add('in');
+    };
+    tick();
+    load.timer = setInterval(tick, 2800);
+}
+function hideLoader() {
+    clearInterval(load.timer);
+    load.timer = null;
+    load.el?.remove();
+    load.el = null;
+}
+/** scanLocal 진행 알림. 전체 막대 = 캐릭터 확인 10% + 채팅 읽기 90%. */
+function progress(phase, done, total) {
+    const el = load.el;
+    if (!el) return;
+    if (phase === 'read' && load.phase !== 'read') load.readT0 = Date.now();
+    Object.assign(load, { phase, done, total });
+    const track = el.querySelector('.webweb-load-track');
+    const fill = el.querySelector('.webweb-load-fill');
+    const step = el.querySelector('.webweb-load-step');
+    const eta = el.querySelector('.webweb-load-eta');
+    const note = el.querySelector('.webweb-load-note');
+    let pct;
+    if (phase === 'list') {
+        pct = total ? (done / total) * 10 : 10;
+        step.textContent = `캐릭터 확인 중 · ${done} / ${total}`;
+        eta.textContent = '';
+    } else {
+        pct = total ? 10 + (done / total) * 90 : 100;
+        step.textContent = total ? `채팅 읽는 중 · ${done} / ${total}` : '바뀐 채팅이 없어요 · 정리 중…';
+        const spent = Date.now() - load.readT0;
+        if (total && done >= 3 && done < total && spent > 1500) {
+            const left = Math.ceil((spent / done) * (total - done) / 1000);
+            eta.textContent = left >= 60 ? `약 ${Math.ceil(left / 60)}분 남음` : `약 ${left}초 남음`;
+        } else eta.textContent = '';
+        if (total > 30) note.textContent = '처음 한 번만 오래 걸려요. 다음부터는 바뀐 채팅만 읽어요.';
+    }
+    track.classList.remove('ind');
+    fill.style.width = `${Math.max(2, Math.min(100, pct)).toFixed(1)}%`;
+}
 
 async function fetchRows(refresh = false) {
-    // 시간대는 브라우저 기준(서버가 클라우드 UTC여도 새벽·하루 경계가 맞게)
-    const q = new URLSearchParams({ tz: String(new Date().getTimezoneOffset()) });
-    if (refresh) q.set('refresh', '1');
-    const res = await fetch(`${API}/pairs?${q}`, { headers: getRequestHeaders() });
-    if (res.status === 404) throw new Error('NO_PLUGIN');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const j = await res.json();
-    console.debug(LOG, `scan ${j.ms}ms, files ${j.files}, reread ${j.read}, rows ${j.rows.length}`);
+    if (state.mode !== 'local') {
+        // 시간대는 브라우저 기준(서버가 클라우드 UTC여도 새벽·하루 경계가 맞게)
+        const q = new URLSearchParams({ tz: String(new Date().getTimezoneOffset()) });
+        if (refresh) q.set('refresh', '1');
+        let res = null;
+        try { res = await fetch(`${API}/pairs?${q}`, { headers: getRequestHeaders() }); } catch { res = null; }
+        if (res && res.ok) {
+            state.mode = 'plugin';
+            const j = await res.json();
+            console.debug(LOG, `plugin scan ${j.ms}ms, files ${j.files}, reread ${j.read}, rows ${j.rows.length}`);
+            return j.rows;
+        }
+        if (res && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+        state.mode = 'local';
+    }
+    const j = await scanLocal({ characters, headers: getRequestHeaders(), refresh, onProgress: progress });
+    console.debug(LOG, `local scan ${j.ms}ms, files ${j.files}, reread ${j.read}, rows ${j.rows.length}`);
     return j.rows;
 }
 async function fetchCard(char, persona) {
     const k = pairKey(char, persona);
     if (state.cards.has(k)) return state.cards.get(k);
-    const res = await fetch(`${API}/pair?char=${encodeURIComponent(char)}&persona=${encodeURIComponent(persona)}`, { headers: getRequestHeaders() });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const j = await res.json();
+    let j;
+    if (state.mode === 'local') {
+        j = await cardLocal(char, persona, getRequestHeaders());
+    } else {
+        const res = await fetch(`${API}/pair?char=${encodeURIComponent(char)}&persona=${encodeURIComponent(persona)}`, { headers: getRequestHeaders() });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        j = await res.json();
+    }
     state.cards.set(k, j);
     return j;
 }
@@ -638,32 +727,39 @@ function bind($root) {
         goAtlas(this.dataset.gotoTab, this.dataset.gotoId, this.dataset.card || null);
     });
     $root.on('click', '.webweb-refresh', async function () {
+        if (load.el) return;
         $root.find('.webweb-list, .webweb-awards, .webweb-chron, .webweb-web').css('opacity', 0.4);
+        showLoader($root);
         try { state.rows = await fetchRows(true); state.cards.clear(); } catch (e) { toastr.error(errorText(e)); }
+        hideLoader();
         render();
     });
 }
 
 function errorText(e) {
-    if (e?.message === 'NO_PLUGIN') return '관계 도감 서버 플러그인이 아직 안 떠 있어요. SillyTavern/plugins/webweb 에 설치하고 config.yaml 의 enableServerPlugins 를 켠 뒤 SillyTavern 을 다시 시작해 주세요.';
     return `채팅 기록을 읽지 못했어요: ${e?.message || e}`;
 }
 
 async function openAtlas() {
-    const $root = $('<div class="webweb-root"><div class="webweb-empty">채팅 기록을 읽는 중이에요…</div></div>');
+    const $root = $('<div class="webweb-root"></div>');
     state.$root = $root;
     state.openCard = null;
+    state.rows = null;
     cmapCache = null;
     bind($root);
     const popup = callGenericPopup($root, POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, leftAlign: true, okButton: '닫기' });
+    showLoader($root);
     try {
         state.rows = await fetchRows(false);
+        hideLoader();
         render();
     } catch (e) {
+        hideLoader();
         console.error(LOG, e);
         $root.html(`<div class="webweb-empty">${esc(errorText(e))}</div>`);
     }
     await popup;
+    hideLoader();
     state.$root = null;
 }
 
