@@ -1,0 +1,13 @@
+{
+    "display_name": "관계 도감",
+    "loading_order": 112,
+    "requires": [],
+    "optional": [],
+    "dependencies": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "athenawin00-boop",
+    "version": "0.4.0",
+    "homePage": "https://github.com/athenawin00-boop/webweb",
+    "auto_update": false
+}
