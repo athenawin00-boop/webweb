@@ -12,7 +12,7 @@
  *
  * 캐시: 파일 경로 → (mtimeMs, size, 결과). 바뀐 파일만 다시 읽는다. 메모리 전용(ST 재시작 시 재스캔).
  *
- * 마운트: GET /api/plugins/webweb/pairs   (?refresh=1 이면 캐시 무시)
+ * 마운트: GET /api/plugins/webweb/pairs   (?refresh=1 이면 캐시 무시, ?tz=<브라우저 getTimezoneOffset 분>)
  *         GET /api/plugins/webweb/pair?char=<폴더>&persona=<파일>  관계 카드 — 첫 대사·제일 긴 채팅.
  *             경로를 입력으로 받지 않는다: 캐시에 올라온 파일 중 (char, persona)가 맞는 것만 읽는다.
  * 활성화: config.yaml enableServerPlugins: true + ST 재시작.
@@ -47,20 +47,25 @@ const nsfwHits = (t) => { if (!t) return 0; const m = String(t).match(NSFW_RE); 
 
 const MONTHS = { january: 0, february: 1, march: 2, april: 3, may: 4, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 };
 
-/** send_date → ms. 지원: 숫자(ms) / ISO / 'January 24, 2026 4:26pm'. 실패 시 NaN */
+/**
+ * send_date → { t, wall }. 지원: 숫자(ms) / ISO / 'January 24, 2026 4:26pm'. 실패 시 t=NaN.
+ * 'January 24, 2026 4:26pm' 형식은 시간대 표시가 없는 '브라우저 벽시계' 값이다. 서버 시간대로 읽으면
+ * 클라우드(보통 UTC)에서 9시간씩 틀어지므로 벽시계 그대로(Date.UTC) 담고 wall=true 로 표시한다.
+ * 실제 시각으로의 변환은 finalize() 가 브라우저 시간대(tz)로 한다.
+ */
 function parseSendDate(v) {
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (typeof v !== 'string' || !v) return NaN;
+    if (typeof v === 'number' && Number.isFinite(v)) return { t: v, wall: false };
+    if (typeof v !== 'string' || !v) return { t: NaN, wall: false };
     const m = v.match(/^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})\s+(\d{1,2}):(\d{2})\s*(am|pm)$/i);
     if (m) {
         const mon = MONTHS[m[1].toLowerCase()];
-        if (mon === undefined) return NaN;
+        if (mon === undefined) return { t: NaN, wall: false };
         let h = Number(m[4]) % 12;
         if (m[6].toLowerCase() === 'pm') h += 12;
-        return new Date(Number(m[3]), mon, Number(m[2]), h, Number(m[5])).getTime();
+        return { t: Date.UTC(Number(m[3]), mon, Number(m[2]), h, Number(m[5])), wall: true };
     }
     const t = Date.parse(v);
-    return Number.isFinite(t) ? t : NaN;
+    return { t: Number.isFinite(t) ? t : NaN, wall: false };
 }
 
 /** force_avatar → 페르소나 아바타 파일명 */
@@ -78,7 +83,8 @@ function normPersona(a) {
 
 const BRANCH_RE = /^Branch #\d+/i;
 const pad2 = (n) => String(n).padStart(2, '0');
-const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+/** 벽시계 ms(UTC 필드로 읽음) → 'YYYY-MM-DD' */
+const dayKey = (w) => { const d = new Date(w); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`; };
 
 /**
  * 한 파일을 읽어 페르소나별 메시지 목록을 만든다. 집계는 finalize()가 한다(브랜치 중복 제거에 파일 간 정보가 필요).
@@ -106,11 +112,11 @@ async function scanFile(filePath) {
         if (!m.force_avatar) continue;
         const p = normPersona(m.force_avatar);
         if (!p) continue;
-        const t = parseSendDate(m.send_date);
+        const { t, wall } = parseSendDate(m.send_date);
         // 같은 메시지 판정 키: 보낸 시각 원문 + 본문 앞부분. 브랜치는 이 둘이 원본과 똑같이 복사된다.
         const k = `${String(m.send_date ?? '')}\u0001${String(m.mes ?? '').slice(0, 120)}`;
         if (!per.has(p)) per.set(p, []);
-        per.get(p).push({ k, t: Number.isFinite(t) ? t : NaN, h: nsfwHits(m.mes) });
+        per.get(p).push({ k, t: Number.isFinite(t) ? t : NaN, w: wall, h: nsfwHits(m.mes) });
     }
     return { per, npc };
 }
@@ -122,7 +128,10 @@ async function scanFile(filePath) {
  *   len 은 그 파일에 실제로 들어 있는 메시지 수(복사분 포함 — 마라톤용).
  * row = { char, file, persona, branch, len, msgs, first, last, night, days:{'YYYY-MM-DD':n} }
  */
-function finalize() {
+function finalize(tz) {
+    // tz = 브라우저 Date#getTimezoneOffset()(분, 한국 -540). 실제 시각 = 벽시계 + tz분, 벽시계 = 실제 - tz분.
+    const off = tz * 60000;
+    const abs = (x) => (x.w ? x.t + off : x.t);
     const groups = new Map();
     for (const [fp, c] of cache) {
         const char = path.basename(path.dirname(fp)), file = path.basename(fp);
@@ -130,7 +139,7 @@ function finalize() {
         let main = null, mainN = -1;
         for (const [persona, list] of c.per) if (list.length > mainN) { main = persona; mainN = list.length; }
         for (const [persona, list] of c.per) {
-            const ts = list.map(x => x.t).filter(Number.isFinite);
+            const ts = list.map(abs).filter(Number.isFinite);
             const fb = Math.round(c.mtimeMs);
             const first = ts.length ? Math.min(...ts) : fb, last = ts.length ? Math.max(...ts) : fb;
             const g = `${char}\u0000${persona}`;
@@ -148,13 +157,15 @@ function finalize() {
                 if (seen.has(k)) continue;
                 seen.add(k); nsfw += h;
             }
-            for (const { k, t, h } of it.list) {
-                if (seen.has(k)) continue;
-                seen.add(k); msgs += 1; nsfw += h;
+            for (const x of it.list) {
+                if (seen.has(x.k)) continue;
+                seen.add(x.k); msgs += 1; nsfw += x.h;
+                const t = abs(x);
                 if (Number.isFinite(t)) {
-                    const h = new Date(t).getHours();
-                    if (h >= 2 && h < 6) night += 1;
-                    const d = dayKey(t); days[d] = (days[d] || 0) + 1;
+                    const wall = t - off;                    // 그 사람 브라우저 기준 벽시계
+                    const hr = new Date(wall).getUTCHours();
+                    if (hr >= 2 && hr < 6) night += 1;
+                    const d = dayKey(wall); days[d] = (days[d] || 0) + 1;
                 }
             }
             rows.push({ char: it.char, file: it.file, persona: it.persona, branch: it.branch, len: it.list.length, msgs, first: it.first, last: it.last, night, nsfw, days });
@@ -163,7 +174,7 @@ function finalize() {
     return rows;
 }
 
-async function scanAll(chatsDir, force) {
+async function scanAll(chatsDir, force, tz) {
     const started = Date.now();
     const seen = new Set();
     let read = 0;
@@ -188,7 +199,7 @@ async function scanAll(chatsDir, force) {
         }
     }
     for (const k of cache.keys()) if (!seen.has(k)) cache.delete(k);
-    const rows = finalize();
+    const rows = finalize(tz);
     lastRows = rows;
     return { rows, files: seen.size, read, ms: Date.now() - started };
 }
@@ -224,7 +235,11 @@ async function init(router) {
         if (!chatsDir) return res.status(500).json({ error: 'chats directory not found for this user' });
         try {
             // 동시 요청은 한 번의 스캔을 공유
-            if (!scanning) scanning = scanAll(chatsDir, req.query.refresh === '1').finally(() => { scanning = null; });
+            // 시간대: 브라우저가 보낸 tz(분). 없으면 서버 시간대.
+            const q = Number(req.query.tz);
+            const tz = Number.isFinite(q) && Math.abs(q) <= 840 ? q : new Date().getTimezoneOffset();
+            if (scanning) await scanning.catch(() => {});
+            scanning = scanAll(chatsDir, req.query.refresh === '1', tz).finally(() => { scanning = null; });
             const r = await scanning;
             res.json(r);
         } catch (e) {

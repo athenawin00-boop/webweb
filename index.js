@@ -52,7 +52,10 @@ const splitKey = (k) => JSON.parse(k);
 const state = { rows: null, center: { persona: null, char: null }, openCard: null, cards: new Map(), $root: null };
 
 async function fetchRows(refresh = false) {
-    const res = await fetch(`${API}/pairs${refresh ? '?refresh=1' : ''}`, { headers: getRequestHeaders() });
+    // 시간대는 브라우저 기준(서버가 클라우드 UTC여도 새벽·하루 경계가 맞게)
+    const q = new URLSearchParams({ tz: String(new Date().getTimezoneOffset()) });
+    if (refresh) q.set('refresh', '1');
+    const res = await fetch(`${API}/pairs?${q}`, { headers: getRequestHeaders() });
     if (res.status === 404) throw new Error('NO_PLUGIN');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = await res.json();

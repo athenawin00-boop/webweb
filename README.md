@@ -37,9 +37,20 @@
 
 요술봉 메뉴에 **관계 도감**이 생겨요.
 
+## 어디서 돌려도 되나요?
+
+맥·윈도우·리눅스, Termux(안드로이드), 오라클·AWS 같은 클라우드 서버 모두 괜찮아요.
+서버 플러그인은 Node 기본 기능(파일 읽기)만 쓰고, 따로 설치할 패키지가 없어요.
+
+- **시간대**: 새벽·하루 경계는 **브라우저 시간대**로 계산해요. 서버 시계가 UTC여도 한국에서 보면 한국 시간으로 나와요.
+- **필요한 것**: `plugins` 폴더에 파일을 넣을 수 있는 셸 접근과 `enableServerPlugins: true`.
+  서버 플러그인을 막아 둔 호스팅 서비스에서는 쓸 수 없어요. 그 경우 창에 안내 문구가 떠요.
+- **처음 열 때**: 채팅 파일을 한 번 다 읽어요. 채팅이 많으면 휴대폰(Termux)에서는 몇십 초 걸릴 수 있어요. 그다음부터는 바뀐 파일만 읽어서 금방 열려요.
+- **메모리**: 메시지 판별용 정보를 메모리에 들고 있어요. 메시지 수만 개 기준으로 수십 MB 정도예요. SillyTavern 을 다시 시작하면 처음부터 다시 읽어요.
+
 ## 서버 API
 
-`GET /api/plugins/webweb/pairs` (`?refresh=1` 이면 캐시를 무시하고 다시 읽어요)
+`GET /api/plugins/webweb/pairs` (`?refresh=1` 이면 캐시를 무시하고 다시 읽어요, `?tz=` 는 브라우저 `getTimezoneOffset()` 분)
 
 응답: `{ rows: [{ char, file, persona, branch, len, msgs, first, last, night, nsfw, days }], files, read, ms }`
 - `len` = 그 파일의 내 메시지 수(복사분 포함), `msgs`/`night`/`nsfw`/`days` = 브랜치 중복을 뺀 소유분
