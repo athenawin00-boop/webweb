@@ -134,14 +134,25 @@ function finalize(entries, tz) {
     return rows;
 }
 
-let store = null;
+// 다중 사용자 모드: 같은 브라우저에서 계정을 바꿔도 캐시가 섞이지 않게 사용자별로 따로 둔다.
+let store = null, storeUser = null;
 function getStore() {
-    if (store) return store;
+    if (store && storeUser === currentUser) return store;
     try {
         const lf = window.localforage || globalThis.SillyTavern?.libs?.localforage;
-        store = lf ? lf.createInstance({ name: 'SillyTavern_webweb', storeName: 'chats' }) : null;
+        store = lf ? lf.createInstance({ name: 'SillyTavern_webweb', storeName: `chats_${currentUser.replace(/[^\w-]/g, '_')}` }) : null;
+        storeUser = currentUser;
     } catch { store = null; }
     return store;
+}
+let currentUser = 'default-user';
+async function resolveUser() {
+    try {
+        // 옛 버전(다중 사용자 이전)에는 user.js 가 없을 수 있다
+        const m = await import('../../../user.js');
+        const h = m.getCurrentUserHandle?.() || m.currentUser?.handle;
+        if (h) currentUser = String(h);
+    } catch { /* 기본 사용자 */ }
 }
 async function sGet(k) { try { return await getStore()?.getItem(k); } catch { return null; } }
 async function sSet(k, v) { try { await getStore()?.setItem(k, v); } catch { /* 저장 실패해도 이번 계산은 된다 */ } }
@@ -197,10 +208,20 @@ let last = { files: [], rows: [] };
 
 /**
  * @param {{characters: any[], headers: object, refresh?: boolean, onProgress?: (phase:'list'|'read', done:number, total:number)=>void}} o
- * @returns {Promise<{rows: any[], files: number, read: number, ms: number}>}
+ * @returns {Promise<{rows: any[], files: number, read: number, failed: number, ms: number}>}
  */
-export async function scanLocal({ characters, headers, refresh = false, onProgress }) {
+let inflight = null;
+export function scanLocal(o) {
+    if (inflight) { inflight.onProgress = o.onProgress; return inflight.promise; }
+    const box = { onProgress: o.onProgress };
+    box.promise = scanLocalOnce({ ...o, onProgress: (...a) => box.onProgress?.(...a) }).finally(() => { inflight = null; });
+    inflight = box;
+    return box.promise;
+}
+
+async function scanLocalOnce({ characters, headers, refresh = false, onProgress }) {
     const started = Date.now();
+    await resolveUser();
     const files = await listChats(characters, headers, onProgress);
     const index = (await sGet(`v${CACHE_VER}:index`)) || [];
     const entries = [];
@@ -210,16 +231,21 @@ export async function scanLocal({ characters, headers, refresh = false, onProgre
         if (c && c.sig === f.sig) entries.push({ ...c, char: f.char, file: f.file, fallback: f.fallback });
         else todo.push(f);
     }
-    let done = 0;
+    let done = 0, failed = 0;
     onProgress?.('read', 0, todo.length);
     await pool(todo, CONCURRENCY, async (f) => {
-        let sum = { per: [], npc: [] };
+        let sum = null;
         try {
             const msgs = await getChat(f, headers);
             if (Array.isArray(msgs)) sum = summarize(msgs);
         } catch (e) { console.warn('[webweb] read failed', f.char, f.file, e?.message); }
-        await sSet(keyOf(f.char, f.file), { sig: f.sig, ...sum });
-        entries.push({ ...sum, char: f.char, file: f.file, fallback: f.fallback });
+        if (sum) {
+            await sSet(keyOf(f.char, f.file), { sig: f.sig, ...sum });
+            entries.push({ ...sum, char: f.char, file: f.file, fallback: f.fallback });
+        } else {
+            failed += 1;                                  // 저장하지 않는다 → 다음에 열 때 다시 읽는다
+            await sDel(keyOf(f.char, f.file));
+        }
         done += 1;
         onProgress?.('read', done, todo.length);
     });
@@ -231,7 +257,7 @@ export async function scanLocal({ characters, headers, refresh = false, onProgre
     const tz = new Date().getTimezoneOffset();
     const rows = finalize(entries, tz);
     last = { files, rows };
-    return { rows, files: files.length, read: todo.length, ms: Date.now() - started };
+    return { rows, files: files.length, read: todo.length, failed, ms: Date.now() - started };
 }
 
 const clip = (t, n = 400) => {

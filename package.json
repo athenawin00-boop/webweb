@@ -1,6 +1,6 @@
 {
     "name": "webweb",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "description": "관계 도감 — 채팅 기록으로 페르소나와 캐릭터의 관계를 보여주는 SillyTavern 확장. 서버 플러그인은 선택: 이 저장소를 SillyTavern/plugins/webweb 로도 두면 ST 플러그인 로더가 main 을 따라 server-plugin/index.js 를 적재한다.",
     "type": "commonjs",
     "main": "server-plugin/index.js",

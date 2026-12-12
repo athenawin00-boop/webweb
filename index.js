@@ -131,19 +131,24 @@ async function fetchRows(refresh = false) {
         // 시간대는 브라우저 기준(서버가 클라우드 UTC여도 새벽·하루 경계가 맞게)
         const q = new URLSearchParams({ tz: String(new Date().getTimezoneOffset()) });
         if (refresh) q.set('refresh', '1');
-        let res = null;
-        try { res = await fetch(`${API}/pairs?${q}`, { headers: getRequestHeaders() }); } catch { res = null; }
-        if (res && res.ok) {
+        try {
+            const res = await fetch(`${API}/pairs?${q}`, { headers: getRequestHeaders() });
+            if (!res.ok) throw new Error(`plugin HTTP ${res.status}`);
+            const j = await res.json();                   // 프록시가 HTML(200)을 돌려주면 여기서 실패
+            if (!Array.isArray(j?.rows)) throw new Error('plugin: bad response');
             state.mode = 'plugin';
-            const j = await res.json();
             console.debug(LOG, `plugin scan ${j.ms}ms, files ${j.files}, reread ${j.read}, rows ${j.rows.length}`);
             return j.rows;
+        } catch (e) {
+            // 플러그인이 없거나(404) 고장 나거나 프록시가 가로채면 → 이번 세션은 브라우저에서 직접 계산
+            console.info(LOG, '서버 플러그인 없이 브라우저에서 계산해요:', e?.message || e);
+            state.mode = 'local';
+            if (load.el) load.el.querySelector('.webweb-load-track')?.classList.add('ind');
         }
-        if (res && res.status !== 404) throw new Error(`HTTP ${res.status}`);
-        state.mode = 'local';
     }
     const j = await scanLocal({ characters, headers: getRequestHeaders(), refresh, onProgress: progress });
-    console.debug(LOG, `local scan ${j.ms}ms, files ${j.files}, reread ${j.read}, rows ${j.rows.length}`);
+    console.debug(LOG, `local scan ${j.ms}ms, files ${j.files}, reread ${j.read}, failed ${j.failed}, rows ${j.rows.length}`);
+    if (j.failed) toastr.warning(`채팅 ${j.failed}개를 읽지 못해서 이번엔 빠졌어요. 다음에 열 때 다시 읽어요.`, '관계 도감');
     return j.rows;
 }
 async function fetchCard(char, persona) {
